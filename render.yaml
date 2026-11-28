@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: fellowship-bot
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn flask_app:flask_app --workers 1 --threads 4 --timeout 120
+    envVars:
+      - key: LOCAL
+        value: "0"
+    disk:
+      name: bot-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
