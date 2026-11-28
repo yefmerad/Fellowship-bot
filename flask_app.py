@@ -47,6 +47,29 @@ _bot: Optional[Bot] = None
 _loop: Optional[asyncio.AbstractEventLoop] = None
 _scheduler: Optional[SchedulerService] = None
 _initialized: bool = False
+_bot_lock = threading.Lock()
+_started_pid: Optional[int] = None
+
+
+def _ensure_bot_started() -> None:
+    """Start the background bot worker in the current (HTTP worker) process."""
+    global _started_pid
+    if config.LOCAL_MODE:
+        return
+    pid = os.getpid()
+    if _started_pid == pid:
+        return
+    with _bot_lock:
+        if _started_pid != pid:
+            _started_pid = pid
+            t = threading.Thread(target=_bot_thread, name="sit-csf-bot-loop", daemon=True)
+            t.start()
+            log.info(f"🚀 Background bot worker thread dispatched in worker PID {pid}.")
+
+
+@flask_app.before_request
+def _before_request():
+    _ensure_bot_started()
 
 
 @flask_app.route("/")
@@ -175,13 +198,6 @@ def _bot_thread():
     asyncio.run(_bot_main())
 
 
-# Launch async bot thread if in server/webhook mode
-if not config.LOCAL_MODE:
-    _t = threading.Thread(target=_bot_thread, name="sit-csf-bot-loop", daemon=True)
-    _t.start()
-    log.info("🚀 Background bot worker thread dispatched.")
-
-
 # ═══════════════════════════════════════════════════════════════
 #  APPLICATION ENTRY POINT
 # ═══════════════════════════════════════════════════════════════
@@ -231,6 +247,7 @@ if __name__ == "__main__":
         asyncio.run(_run_local_polling())
     else:
         # Webhook server execution
+        _ensure_bot_started()
         port = int(os.environ.get("PORT", 5000))
         log.info(f"🌐 Serving Flask webhook server on port {port}…")
         flask_app.run(host="0.0.0.0", port=port)
