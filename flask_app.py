@@ -36,6 +36,8 @@ logging.basicConfig(
     format="%(asctime)s | %(name)s | %(levelname)s | %(message)s",
     level=logging.INFO,
 )
+# Telegram API request URLs contain the bot token; HTTPX logs those URLs at INFO.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("sit_csf_bot")
 
 # Flask Web Server
