@@ -320,7 +320,7 @@ Access the **🛠️ Admin Panel** by typing `/start` (visible to authorized Tel
 - **🙏 Prayer Requests**: View all member requests, update statuses (*Praying*, *Answered*), or send direct pastoral encouragement.
 - **🎵 Worship Management**: Add new songs (`Title | Link | Description`) or organize categories.
 - **👥 Community & Teams**: Review member applications to join Worship, Media, Prayer, Ushering, or Evangelism teams.
-- **📢 Announcements**: Broadcast an immediate message or schedule a future announcement with reminders.
+- **📢 Announcements**: Broadcast an immediate message or schedule a one-time or recurring announcement (`daily`, `weekly`, or every 2–3650 days), with a configured repeat time in the fellowship timezone. Scheduled announcements retain their schedule after delivery and do not create duplicate records.
 - **📸 Programs & Media**: Create new fellowship programs and upload photos/videos directly to Cloudinary.
 - **👤 User Management**: Search members, view profiles, and grant media gallery privileges.
 - **🩺 Diagnostics**: Check MongoDB health, AI status, and review audit logs.

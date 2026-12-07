@@ -1134,7 +1134,20 @@ async def _handle_admin_callbacks(update: Update, context: ContextTypes.DEFAULT_
         rows = []
         for a in anns[:6]:
             aid = a.get("aid", "?")
-            lines.append(f"• #{aid}: {a.get('text')[:50]}…\nStart: {a.get('start')}\n")
+            repeat = a.get("repeat", "none")
+            if repeat == "custom":
+                repeat_label = f"every {a.get('repeat_days')} days"
+            else:
+                repeat_label = "once" if repeat in ("none", None) else repeat
+            if a.get("repeat_time"):
+                repeat_label += f" at {a['repeat_time']}"
+            lines.append(
+                f"• #{aid}: {a.get('text', '')[:50]}…\n"
+                f"Start: {a.get('start')}\n"
+                f"Repeat: {repeat_label}\n"
+                f"Status: {'Active' if a.get('active', True) else 'Archived'}\n"
+                f"Last sent: {a.get('last_sent', 'Not sent yet')}\n"
+            )
             rows.append([InlineKeyboardButton(f"❌ Delete #{aid}", callback_data=f"adm_del_ann|{aid}")])
         rows.append([InlineKeyboardButton("🔙 Back", callback_data="adm_ann_hub")])
         await query.message.edit_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(rows), parse_mode="Markdown")

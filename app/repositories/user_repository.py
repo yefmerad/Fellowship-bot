@@ -136,3 +136,12 @@ class UserRepository:
             {"_id": 0}
         )
         return list(subscribed_settings)
+
+    @staticmethod
+    def get_announcement_subscribers() -> List[Dict[str, Any]]:
+        """Fetch all users who have announcement notifications enabled."""
+        subscribed_settings = col_user_settings().find(
+            {"announcement_notifications": {"$ne": False}},
+            {"_id": 0}
+        )
+        return list(subscribed_settings)

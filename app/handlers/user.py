@@ -10,7 +10,7 @@ from datetime import datetime
 from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import ContextTypes
 
-from app.constants import GIVING_INFO, DEFAULT_ADMIN_IDS
+from app.constants import GIVING_INFO, DEFAULT_ADMIN_IDS, DEFAULT_TIMEZONE
 from app.repositories.user_repository import UserRepository
 from app.repositories.state_repository import StateRepository
 from app.repositories.bible_repository import BibleRepository
@@ -27,7 +27,7 @@ from app.services.surprise_service import SurpriseService
 from app.services.contact_service import ContactService
 from app.utils.permissions import is_admin, is_leader, get_all_leader_ids
 from app.utils.formatting import format_welcome_message
-from app.utils.timezone import now_str
+from app.utils.timezone import now_str, parse_time_str
 from app.keyboards.user_keyboards import (
     kb_main_menu,
     kb_spiritual_growth,
@@ -561,23 +561,25 @@ async def _handle_admin_text_stages(update: Update, context: ContextTypes.DEFAUL
         return True
 
     if stage == "ADMIN_GENERAL_ANNOUNCEMENT":
+        sent_at = now_str(fmt="%Y-%m-%d %H:%M:%S")
         AnnouncementRepository.create_announcement({
             "text": text.strip(),
             "start": now_str(),
+            "last_sent": sent_at,
             "priority": "Normal",
             "category": "General",
             "active": True,
         })
         StateRepository.clear_state(uid)
         # Broadcast immediately to subscribed users
-        users = UserRepository.get_subscribed_users()
+        users = UserRepository.get_announcement_subscribers()
         sent = 0
         for u in users:
             try:
                 await context.bot.send_message(int(u["user_id"]), f"📢 *Fellowship Announcement:*\n\n{text}", parse_mode="Markdown")
                 sent += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Failed to send immediate announcement to user %s: %s", u.get("user_id"), exc)
         await update.message.reply_text(f"✅ Announcement broadcasted to {sent} members!", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Dashboard", callback_data="back_to_admin")]]))
         return True
 
@@ -652,6 +654,7 @@ async def _handle_admin_text_stages(update: Update, context: ContextTypes.DEFAUL
             "⏰ *Schedule Announcement: Time Setup*\n\n"
             "Please enter the start date & time for this announcement.\n"
             "Format: `YYYY-MM-DD HH:MM` (e.g. `2026-11-20 18:30`)\n"
+            f"Time zone: `{DEFAULT_TIMEZONE}`.\n"
             "Or type `now` to activate it immediately:",
             parse_mode="Markdown",
         )
@@ -660,16 +663,133 @@ async def _handle_admin_text_stages(update: Update, context: ContextTypes.DEFAUL
     if stage == "ADMIN_ADD_ANNOUNCEMENT_TIME":
         ann_text = state.get("ann_text", "")
         start_time = now_str() if text.strip().lower() == "now" else text.strip()
+        if text.strip().lower() != "now":
+            try:
+                datetime.strptime(start_time, "%Y-%m-%d %H:%M")
+            except ValueError:
+                await update.message.reply_text(
+                    "❌ Invalid date or time. Enter it as `YYYY-MM-DD HH:MM` (for example `2026-11-20 18:30`) or type `now`.",
+                    parse_mode="Markdown",
+                )
+                return True
+
+        StateRepository.set_stage(uid, "ADMIN_ADD_ANNOUNCEMENT_REPEAT", {
+            "ann_text": ann_text,
+            "ann_start": start_time,
+        })
+        await update.message.reply_text(
+            "🔁 *Repeat schedule*\n\n"
+            "Choose how often to send this announcement:\n"
+            "• `once` — send only at the scheduled time\n"
+            "• `daily`\n"
+            "• `weekly`\n"
+            "• `every 2 weeks` or `every 14 days` — use your preferred interval\n\n"
+            "Type your choice. After that, you’ll set the repeat time:",
+            parse_mode="Markdown",
+        )
+        return True
+
+    if stage == "ADMIN_ADD_ANNOUNCEMENT_REPEAT":
+        repeat_text = text.strip().lower()
+        repeat = "none"
+        repeat_days = None
+        if repeat_text == "daily":
+            repeat = "daily"
+        elif repeat_text == "weekly":
+            repeat = "weekly"
+        elif repeat_text not in ("once", "none"):
+            parts = repeat_text.split()
+            if len(parts) != 3 or parts[0] != "every" or parts[2] not in ("day", "days", "week", "weeks"):
+                await update.message.reply_text(
+                    "❌ Enter `once`, `daily`, `weekly`, `every N days`, or `every N weeks`.",
+                    parse_mode="Markdown",
+                )
+                return True
+            try:
+                interval = int(parts[1])
+            except ValueError:
+                interval = 0
+            repeat_days = interval * 7 if parts[2] in ("week", "weeks") else interval
+            if not 2 <= repeat_days <= 3650:
+                await update.message.reply_text(
+                    "❌ The custom interval must be between 2 and 3650 days (or 1 to 521 weeks).",
+                    parse_mode="Markdown",
+                )
+                return True
+            repeat = "custom"
+
+        StateRepository.set_stage(uid, "ADMIN_ADD_ANNOUNCEMENT_REPEAT_TIME", {
+            "ann_text": state.get("ann_text", ""),
+            "ann_start": state.get("ann_start"),
+            "ann_repeat": repeat,
+            "ann_repeat_days": repeat_days,
+        })
+        await update.message.reply_text(
+            "🕒 *Repeat time*\n\n"
+            f"Enter the time for recurring sends in `{DEFAULT_TIMEZONE}` using `HH:MM` (24-hour time), "
+            "or type `same` to use the start time.\n"
+            "For a one-time announcement, type `same`.",
+            parse_mode="Markdown",
+        )
+        return True
+
+    if stage == "ADMIN_ADD_ANNOUNCEMENT_REPEAT_TIME":
+        ann_text = state.get("ann_text", "")
+        start_time = state.get("ann_start")
+        repeat = state.get("ann_repeat", "none")
+        repeat_days = state.get("ann_repeat_days")
+        if not isinstance(start_time, str) or not start_time:
+            log.error("Announcement repeat stage is missing its scheduled start time for admin %s", uid)
+            StateRepository.clear_state(uid)
+            await update.message.reply_text("❌ Could not find the scheduled time. Please start scheduling the announcement again.")
+            return True
+
+        repeat_time = None
+        repeat_time_input = text.strip().lower()
+        if repeat == "none":
+            if repeat_time_input != "same":
+                await update.message.reply_text(
+                    "For a one-time announcement, type `same` to use the start date and time.",
+                    parse_mode="Markdown",
+                )
+                return True
+        else:
+            if repeat_time_input == "same":
+                repeat_time = start_time.split(" ", 1)[1] if " " in start_time else None
+            else:
+                parsed_repeat_time = parse_time_str(repeat_time_input)
+                if parsed_repeat_time is None:
+                    await update.message.reply_text(
+                        "❌ Enter the repeat time as `HH:MM` (24-hour time), or type `same`.",
+                        parse_mode="Markdown",
+                    )
+                    return True
+                repeat_time = f"{parsed_repeat_time[0]:02d}:{parsed_repeat_time[1]:02d}"
+            if not repeat_time:
+                await update.message.reply_text(
+                    "❌ Could not determine the repeat time. Please enter it as `HH:MM`.",
+                    parse_mode="Markdown",
+                )
+                return True
+
         aid = AnnouncementRepository.create_announcement({
             "text": ann_text,
             "start": start_time,
+            "repeat": repeat,
+            "repeat_days": repeat_days,
+            "repeat_time": repeat_time,
             "priority": "Normal",
             "category": "Scheduled",
             "active": True,
         })
         StateRepository.clear_state(uid)
+        repeat_label = f"every {repeat_days} days at {repeat_time}" if repeat == "custom" else repeat
+        if repeat == "none":
+            repeat_label = "once"
+        if repeat in ("daily", "weekly"):
+            repeat_label = f"{repeat} at {repeat_time}"
         await update.message.reply_text(
-            f"✅ Announcement #{aid} scheduled successfully for *{start_time}*!",
+            f"✅ Announcement #{aid} scheduled for *{start_time}* ({repeat_label}).",
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 Back to Announcements", callback_data="adm_ann_hub")]]),
             parse_mode="Markdown",
         )

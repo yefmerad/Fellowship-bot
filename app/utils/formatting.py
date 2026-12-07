@@ -163,8 +163,20 @@ def format_announcement_card(ann: Dict[str, Any]) -> str:
         f"{priority_emoji} *FELLOWSHIP ANNOUNCEMENT*",
         f"🏷️ *Category:* {category}",
         f"🕒 *Date:* {start_time}",
-        "",
-        ann.get("text", "").strip(),
     ]
+    repeat = ann.get("repeat", "none")
+    if repeat == "daily":
+        repeat_label = "daily"
+    elif repeat == "weekly":
+        repeat_label = "weekly"
+    elif repeat == "custom":
+        repeat_label = f"every {ann.get('repeat_days')} days"
+    else:
+        repeat_label = None
+    if repeat_label:
+        if ann.get("repeat_time"):
+            repeat_label += f" at {ann['repeat_time']}"
+        lines.append(f"🔁 *Repeats:* {repeat_label}")
+    lines.extend(["", ann.get("text", "").strip()])
     return "\n".join(lines)
 

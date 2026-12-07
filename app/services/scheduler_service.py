@@ -29,6 +29,81 @@ from app.utils.formatting import format_announcement_card
 log = logging.getLogger(__name__)
 
 
+def _parse_announcement_datetime(value: Any) -> Optional[datetime]:
+    """Parse current and legacy announcement timestamp formats."""
+    if not isinstance(value, str):
+        return None
+
+    for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(value, date_format)
+        except ValueError:
+            continue
+    return None
+
+
+def _announcement_is_due(ann: Dict[str, Any], now: datetime) -> bool:
+    """Return whether an announcement is due at the supplied local time."""
+    start = _parse_announcement_datetime(ann.get("start", ""))
+    if start is None or now < start:
+        return False
+
+    last_sent_value = ann.get("last_sent")
+    if not last_sent_value:
+        return True
+
+    last_sent = _parse_announcement_datetime(last_sent_value)
+    if last_sent is None:
+        log.error("Announcement %s has an invalid last_sent value: %r", ann.get("aid"), last_sent_value)
+        return False
+
+    repeat = ann.get("repeat", "none")
+    if repeat == "daily":
+        repeat_days = 1
+    elif repeat == "weekly":
+        repeat_days = 7
+    elif repeat == "custom":
+        repeat_days = ann.get("repeat_days")
+    else:
+        return False
+
+    if not isinstance(repeat_days, int) or isinstance(repeat_days, bool) or repeat_days < 1:
+        log.error("Announcement %s has an invalid repeat interval: %r", ann.get("aid"), repeat_days)
+        return False
+
+    repeat_time = ann.get("repeat_time")
+    if repeat_time:
+        parsed_time = parse_time_str(repeat_time)
+        if parsed_time is None:
+            log.error("Announcement %s has an invalid repeat time: %r", ann.get("aid"), repeat_time)
+            return False
+        next_date = last_sent.date() + timedelta(days=repeat_days)
+        next_due = datetime.combine(next_date, datetime.min.time()).replace(
+            hour=parsed_time[0],
+            minute=parsed_time[1],
+        )
+        return now >= next_due
+
+    return now - last_sent >= timedelta(days=repeat_days)
+
+
+def _announcement_group_key(ann: Dict[str, Any]) -> tuple:
+    """Identify copies created by the old scheduler without merging separate schedules."""
+    created_at = ann.get("created_at")
+    if not created_at:
+        return ("aid", str(ann.get("aid")))
+    return (
+        "legacy-copy",
+        created_at,
+        ann.get("start"),
+        ann.get("text"),
+        ann.get("category"),
+        ann.get("repeat", "none"),
+        ann.get("repeat_days"),
+        ann.get("repeat_time"),
+    )
+
+
 class SchedulerService:
     _instance: Optional["SchedulerService"] = None
     _running: bool = False
@@ -176,61 +251,54 @@ class SchedulerService:
             return
 
         active_announcements = AnnouncementRepository.list_active_announcements()
-        now = datetime.now()
+        now = now_in_tz(DEFAULT_TIMEZONE).replace(tzinfo=None)
 
+        announcement_groups: Dict[tuple, List[Dict[str, Any]]] = {}
         for ann in active_announcements:
-            aid = ann.get("aid")
-            start_str = ann.get("start")
-            last_sent_str = ann.get("last_sent")
+            announcement_groups.setdefault(_announcement_group_key(ann), []).append(ann)
 
-            if not start_str:
-                continue
+        for duplicates in announcement_groups.values():
+            if any(_announcement_is_due(ann, now) for ann in duplicates):
+                duplicate_aids = [str(ann["aid"]) for ann in duplicates if ann.get("aid") is not None]
+                await self.broadcast_announcement(duplicates[0], duplicate_aids)
 
-            try:
-                start_dt = datetime.strptime(start_str, "%Y-%m-%d %H:%M")
-            except Exception:
-                continue
-
-            # Check if announcement start time has arrived and hasn't been broadcast this minute
-            if now >= start_dt:
-                should_broadcast = False
-                if not last_sent_str:
-                    should_broadcast = True
-                else:
-                    try:
-                        last_sent_dt = datetime.strptime(last_sent_str, "%Y-%m-%d %H:%M")
-                        # Repeat logic if applicable
-                        repeat = ann.get("repeat", "none")
-                        if repeat == "daily" and (now - last_sent_dt).total_seconds() >= 86400:
-                            should_broadcast = True
-                        elif repeat == "weekly" and (now - last_sent_dt).total_seconds() >= 604800:
-                            should_broadcast = True
-                    except Exception:
-                        pass
-
-                if should_broadcast:
-                    await self.broadcast_announcement(ann)
-
-    async def broadcast_announcement(self, ann: Dict[str, Any]):
+    async def broadcast_announcement(self, ann: Dict[str, Any], duplicate_aids: Optional[List[str]] = None):
         """Broadcast announcement to all users in controlled batches."""
         aid = ann.get("aid")
+        if aid is None:
+            log.error("Cannot broadcast an announcement without an ID")
+            return
+        aid = str(aid)
+        bot = self._bot
+        if bot is None:
+            return
+
         card = format_announcement_card(ann)
-        users = UserRepository.get_subscribed_users()
+        users = UserRepository.get_announcement_subscribers()
         sent_count = 0
+
+        sent_at = now_in_tz(DEFAULT_TIMEZONE).strftime("%Y-%m-%d %H:%M:%S")
+        for duplicate_aid in duplicate_aids or [aid]:
+            updates = {"last_sent": sent_at}
+            if duplicate_aid != aid:
+                updates["active"] = False
+            if not AnnouncementRepository.update_announcement(duplicate_aid, updates):
+                log.error(
+                    "Could not claim announcement #%s before broadcast; delivery skipped",
+                    duplicate_aid,
+                )
+                return
 
         for s in users:
             uid = s.get("user_id")
             if not uid:
                 continue
             try:
-                await self._bot.send_message(chat_id=int(uid), text=card, parse_mode="Markdown")
+                await bot.send_message(chat_id=int(uid), text=card, parse_mode="Markdown")
                 sent_count += 1
                 await asyncio.sleep(0.04)  # Rate limiting pause
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("Failed to send announcement #%s to user %s: %s", aid, uid, exc)
 
-        # Update last_sent timestamp
-        ann["last_sent"] = datetime.now().strftime("%Y-%m-%d %H:%M")
-        AnnouncementRepository.create_announcement(ann)
         log.info(f"📢 Broadcasted announcement #{aid} to {sent_count} members.")
 

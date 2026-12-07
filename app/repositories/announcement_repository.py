@@ -41,6 +41,23 @@ class AnnouncementRepository:
         return col_announcements().find_one({"aid": str(aid)}, {"_id": 0})
 
     @staticmethod
+    def update_announcement(aid: str, updates: Dict[str, Any]) -> bool:
+        """Update matching announcements, including legacy records with numeric IDs."""
+        aid_values: List[Any] = [str(aid)]
+        try:
+            numeric_aid = int(aid)
+            if numeric_aid not in aid_values:
+                aid_values.append(numeric_aid)
+        except (ValueError, TypeError):
+            pass
+
+        result = col_announcements().update_many(
+            {"aid": {"$in": aid_values}},
+            {"$set": updates},
+        )
+        return result.matched_count > 0
+
+    @staticmethod
     def list_all_announcements() -> List[Dict[str, Any]]:
         """List all announcements."""
         cursor = col_announcements().find({}, {"_id": 0}).sort("start", -1)
