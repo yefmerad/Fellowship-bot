@@ -218,7 +218,10 @@ class AIService:
             return "nav:announcements"
         if any(w in msg for w in ["reading plan", "bible plan", "spiritual growth"]):
             return "nav:spiritual_growth"
-        if any(w in msg for w in ["view photos", "program gallery", "event photos"]):
+        if any(w in msg for w in [
+            "view photos", "program gallery", "event photos",
+            "event gallery", "view program", "show program", "view gallery", "show gallery",
+        ]):
             return "nav:programs"
         if any(w in msg for w in ["give tithe", "give offering", "how to donate", "support fellowship"]):
             return "nav:support"

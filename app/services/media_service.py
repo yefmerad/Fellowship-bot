@@ -54,9 +54,12 @@ class MediaService:
         try:
             await tg_file.download_to_drive(temp_path)
             result = cloudinary.uploader.upload(temp_path, resource_type="auto")
+            secure_url = result.get("secure_url")
+            if not secure_url:
+                raise ValueError("Cloudinary upload did not return a secure media URL.")
             return {
                 "type": file_type,
-                "url": result.get("secure_url", ""),
+                "url": secure_url,
                 "public_id": result.get("public_id", ""),
             }
         except Exception as e:

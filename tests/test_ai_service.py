@@ -16,6 +16,8 @@ class TestAIService(unittest.TestCase):
         self.assertEqual(AIService.detect_intent("I want to contact a leader"), "nav:contact")
         self.assertEqual(AIService.detect_intent("Show me upcoming announcements"), "nav:announcements")
         self.assertEqual(AIService.detect_intent("I want to start a Bible reading plan"), "nav:spiritual_growth")
+        self.assertEqual(AIService.detect_intent("How do I view programs?"), "nav:programs")
+        self.assertEqual(AIService.detect_intent("Show me the event gallery"), "nav:programs")
         self.assertIsNone(AIService.detect_intent("Good morning!"))
 
     def test_pastoral_rule_fallback_verse_lookup(self):

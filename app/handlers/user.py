@@ -487,7 +487,7 @@ async def handle_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # ── NATURAL LANGUAGE ROUTING TO AI ASSISTANT ────────────────
     # If the user typed an arbitrary message, send it to the AI Assistant!
-    typing_msg = await update.message.reply_text("💭 _Contemplating God's Word…_", parse_mode="Markdown")
+    typing_msg = await update.message.reply_text("🤖 _Thinking…_", parse_mode="Markdown")
     try:
         response_text, nav_tag = await AIService.chat(uid, text)
         inline_rows = []
@@ -501,6 +501,8 @@ async def handle_user_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             inline_rows.append([InlineKeyboardButton("🌿 Bible Reading Plans", callback_data="sp_reading_plans")])
         elif nav_tag == "nav:announcements":
             inline_rows.append([InlineKeyboardButton("📢 View Announcements", callback_data="menu_announcements_view")])
+        elif nav_tag == "nav:programs":
+            inline_rows.append([InlineKeyboardButton("📸 View Programs", callback_data="menu_programs_list")])
 
         markup = InlineKeyboardMarkup(inline_rows) if inline_rows else None
         try:
